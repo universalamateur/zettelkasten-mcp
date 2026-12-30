@@ -52,9 +52,7 @@ def test_help_lists_subcommands() -> None:
 
 
 @pytest.mark.usefixtures("patched_ollama")
-def test_ingest_with_vault_option(
-    sample_vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_ingest_with_vault_option(sample_vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     vault_copy = _copy_vault(sample_vault, tmp_path / "vault")
     monkeypatch.setenv("ZETTELKASTEN_CHROMA_PATH", str(tmp_path / "chroma"))
 
@@ -67,9 +65,7 @@ def test_ingest_with_vault_option(
 
 
 @pytest.mark.usefixtures("patched_ollama")
-def test_status_reports_expected_totals(
-    sample_vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_status_reports_expected_totals(sample_vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     vault_copy = _copy_vault(sample_vault, tmp_path / "vault")
     monkeypatch.setenv("ZETTELKASTEN_CHROMA_PATH", str(tmp_path / "chroma"))
 
@@ -98,3 +94,26 @@ def test_ingest_without_vault_uses_env(
     assert result.exit_code == 0, result.stdout
     payload = json.loads(result.stdout)
     assert payload["indexed"] == 7
+
+
+def test_ingest_failure_returns_json_and_exits_nonzero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ZETTELKASTEN_VAULT_PATH", str(tmp_path / "missing"))
+    monkeypatch.setenv("ZETTELKASTEN_CHROMA_PATH", str(tmp_path / "db"))
+    result = runner.invoke(app, ["ingest"])
+    assert result.exit_code == 1
+    assert "missing" in json.loads(result.stdout)["errors"][0]
+    assert not (tmp_path / "db").exists()
+
+
+@pytest.mark.usefixtures("patched_ollama")
+def test_partial_ingest_reports_failure(sample_vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    vault = _copy_vault(sample_vault, tmp_path / "vault")
+    (vault / "notes/broken.md").write_text("no frontmatter")
+    monkeypatch.setenv("ZETTELKASTEN_VAULT_PATH", str(vault))
+    monkeypatch.setenv("ZETTELKASTEN_CHROMA_PATH", str(tmp_path / "db"))
+    result = runner.invoke(app, ["ingest"])
+    assert result.exit_code == 1
+    data = json.loads(result.stdout)
+    assert data["indexed"] == 7 and data["skipped"] == 1
+    assert "broken.md" in data["errors"][0]
+    assert not (tmp_path / "db/last_ingest.json").exists()

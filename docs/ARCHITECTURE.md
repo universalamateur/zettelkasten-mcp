@@ -52,7 +52,8 @@ Pure transformations. No network side effects except `embed_text`:
   on any failure with a specific, stable reason string.
 * `iter_vault_files(settings)` — walks `settings.index_dirs` under
   `settings.vault_path`, drops any path whose relative segments hit
-  `settings.skip_dirs`. Missing `index_dirs` entries are silently skipped.
+  `settings.skip_dirs`. The active roots form part of the index identity.
+  Directory walk errors propagate to the caller.
 * `embed_text(text, settings)` — one Ollama HTTP call per invocation.
 
 ### `store.py`
@@ -72,8 +73,8 @@ scalar metadata values.
 * `stats()` — returns `(total, by_type, by_tag)` by scanning all metadata.
 * `indexed_ids()` — id set, used for orphan detection.
 
-The constructor accepts an explicit `client` kwarg; tests inject
-`chromadb.EphemeralClient()` here.
+The constructor checks the collection identity. Tests inject a separate
+temporary `chromadb.PersistentClient` per test to avoid shared state.
 
 ### `server.py`
 
@@ -83,15 +84,12 @@ singletons so MCP tool invocations don't re-open Chroma on every call.
 `run_ingest(settings, store, full)` is the reusable pipeline — both the
 `ingest` MCP tool and the `zettelkasten-mcp ingest` CLI call it:
 
-1. For each file from `iter_vault_files`:
-   - `parse_note(path)` → on `InvalidNote`, count `skipped` and record the
-     reason in `errors`.
-   - Compare `note.content_hash` against `store.get_hash(note.id)`. Equal
-     and `not full` → skip.
-   - `embed_text(note.body, settings)` → `store.upsert(note, embedding)`.
-   - Classify as `indexed` (new id) or `updated` (hash changed).
-2. `store.indexed_ids() - seen_ids` → orphan deletion.
-3. Write `last_ingest.json` under `settings.chroma_path`.
+1. Scan and parse the notes in memory so duplicate IDs fail before writes.
+2. Check the collection identity and ID overlap. Reject empty scans.
+3. Embed and upsert changed notes, or all valid notes on a full run.
+   Collect individual failures in `errors`.
+4. Only after a clean pass, recheck the scope and delete missing IDs.
+   Atomically replace `last_ingest.json` after successful completion.
 
 MCP tools:
 

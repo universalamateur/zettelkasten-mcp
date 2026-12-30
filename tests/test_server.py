@@ -2,7 +2,7 @@
 
 Focus is on :func:`run_ingest` — the reusable pipeline that backs both the
 ``ingest`` MCP tool and the ``zettelkasten-mcp ingest`` CLI command. Tests run
-against an in-memory Chroma client and a patched Ollama client so no external
+against an isolated Chroma client and a patched Ollama client so no external
 services are required.
 
 Covers:
@@ -13,7 +13,7 @@ Covers:
 * Edits are detected via content_hash and counted as ``updated``.
 * Orphan deletion: files removed from disk are dropped from the index.
 * Invalid notes are reported in ``errors`` and counted as ``skipped``.
-* ``last_ingest.json`` is written after every run.
+* ``last_ingest.json`` is written only after successful runs.
 """
 
 from __future__ import annotations
@@ -165,3 +165,144 @@ def test_run_ingest_writes_last_ingest(
     assert marker.exists()
     payload = json.loads(marker.read_text(encoding="utf-8"))
     assert "timestamp" in payload
+
+
+@pytest.fixture
+def seeded(sample_vault: Path, tmp_path: Path, patched_ollama) -> tuple[Settings, ChromaStore, bytes]:
+    settings = _writable_settings(sample_vault, tmp_path)
+    store = ChromaStore(settings)
+    assert run_ingest(settings, store).indexed == 7
+    return settings, store, (settings.chroma_path / "last_ingest.json").read_bytes()
+
+
+@pytest.mark.parametrize(
+    "case", ["missing", "empty", "lost-root", "other-vault", "model", "scope", "link", "disjoint", "duplicate"]
+)
+def test_failed_preflight_preserves_index(seeded, case: str, tmp_path: Path) -> None:
+    settings, store, stamp = seeded
+    vault = settings.vault_path
+    target = vault / "notes/atomic-notes.md"
+    original = store.get_hash("atomic-notes")
+    target.write_text(target.read_text() + "\nChanged")
+    if case == "missing":
+        vault.rename(tmp_path / "unmounted")
+    elif case == "empty":
+        for path in vault.rglob("*.md"):
+            path.unlink()
+    elif case == "disjoint":
+        for path in vault.rglob("*.md"):
+            path.write_text(path.read_text().replace("id: ", "id: new-"))
+    elif case == "lost-root":
+        (vault / "literature").rename(vault / "moved")
+    elif case == "other-vault":
+        settings.vault_path = _copy_vault(vault, tmp_path / "other")
+    elif case == "model":
+        settings.embedding_model = "other"
+    elif case == "scope":
+        settings.index_dirs = ["notes"]
+    elif case == "link":
+        (vault / "notes/link.md").symlink_to(vault / "README.md")
+    else:
+        shutil.copyfile(target, vault / "notes/duplicate.md")
+
+    report = run_ingest(settings, full=True)
+    assert report.errors and report.indexed == report.updated == 0
+    assert len(store.indexed_ids()) == 7
+    assert store.get_hash("atomic-notes") == original
+    assert (settings.chroma_path / "last_ingest.json").read_bytes() == stamp
+
+
+@pytest.mark.parametrize("failure", ["parse", "yaml", "embed", "upsert"])
+def test_partial_ingest_keeps_updates_and_defers_orphans(seeded, failure: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from zettelkasten_mcp import server
+
+    settings, store, stamp = seeded
+    notes = settings.vault_path / "notes"
+    (notes / "atomic-notes.md").unlink()
+    bad = notes / "chromadb-basics.md"
+    good = notes / "semantic-search.md"
+    old_hash = store.get_hash("chromadb-basics")
+    original = bad.read_text()
+    good.write_text(good.read_text() + "\nValid edit")
+    bad.write_text("invalid" if failure == "parse" else original + "\nFail this note")
+    if failure == "yaml":
+        bad.write_text("---\nid: [invalid\n---\nbody")
+    embed = server.embed_text
+    upsert = store.upsert
+
+    def selective_embed(body, config):
+        if "Fail this note" in body:
+            raise ConnectionError("model offline")
+        return embed(body, config)
+
+    def selective_upsert(note, vector):
+        if note.path == bad:
+            raise OSError("store unavailable")
+        upsert(note, vector)
+
+    with monkeypatch.context() as patch:
+        if failure == "embed":
+            patch.setattr(server, "embed_text", selective_embed)
+        elif failure == "upsert":
+            patch.setattr(store, "upsert", selective_upsert)
+        report = run_ingest(settings, store)
+    assert report.updated == 1 and len(report.errors) == 1
+    assert bad.name in report.errors[0]
+    assert store.get_hash("chromadb-basics") == old_hash
+    assert len(store.indexed_ids()) == 7
+    marker = settings.chroma_path / "last_ingest.json"
+    assert marker.read_bytes() == stamp
+
+    bad.write_text(original)
+    retry = run_ingest(settings, store)
+    assert retry.errors == [] and retry.updated == 0
+    assert "atomic-notes" not in store.indexed_ids()
+    assert marker.read_bytes() != stamp
+
+
+def test_scan_failure_after_one_file(seeded, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings, store, stamp = seeded
+
+    def interrupted(config):
+        yield config.vault_path / "notes/atomic-notes.md"
+        raise PermissionError("unreadable directory")
+
+    monkeypatch.setattr("zettelkasten_mcp.server.iter_vault_files", interrupted)
+    report = run_ingest(settings, store, full=True)
+    assert "unreadable directory" in report.errors[0]
+    assert report.indexed == 0 and len(store.indexed_ids()) == 7
+    assert (settings.chroma_path / "last_ingest.json").read_bytes() == stamp
+
+
+def test_unbound_collection_is_preserved(settings: Settings, chroma_client) -> None:
+    legacy = chroma_client.get_or_create_collection(name="vault")
+    legacy.upsert(ids=["original"], embeddings=[[1.0, 0.0]])
+    report = run_ingest(settings)
+    assert "new ZETTELKASTEN_CHROMA_PATH" in report.errors[0]
+    assert legacy.get()["ids"] == ["original"]
+    assert not (settings.chroma_path / "last_ingest.json").exists()
+
+
+def test_failed_prune_keeps_success_time(seeded, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings, store, stamp = seeded
+    (settings.vault_path / "notes/atomic-notes.md").unlink()
+
+    def fail_delete(note_id):
+        raise OSError("delete failed")
+
+    monkeypatch.setattr(store, "delete", fail_delete)
+    report = run_ingest(settings, store)
+    assert "delete failed" in report.errors[0]
+    assert (settings.chroma_path / "last_ingest.json").read_bytes() == stamp
+
+
+def test_failed_timestamp_replace_preserves_previous_success(seeded, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings, store, stamp = seeded
+
+    def fail_replace(source, dest):
+        raise OSError("cannot replace timestamp")
+
+    monkeypatch.setattr(Path, "replace", fail_replace)
+    report = run_ingest(settings, store)
+    assert "cannot replace timestamp" in report.errors[0]
+    assert (settings.chroma_path / "last_ingest.json").read_bytes() == stamp

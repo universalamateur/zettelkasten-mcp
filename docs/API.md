@@ -63,7 +63,7 @@ ingest(path: str | None = None, full: bool = False) -> dict
 | Name | Type | Purpose |
 |---|---|---|
 | `path` | `str \| None` | Reserved. Scoping ingest to a subtree is not yet implemented. Supplying a value raises `ToolError`. |
-| `full` | `bool` | If true, rebuild the entire index from scratch. |
+| `full` | `bool` | Re-embed all notes. The same safeguards apply. |
 
 **Returns** — `IngestReport` dict:
 
@@ -74,13 +74,19 @@ ingest(path: str | None = None, full: bool = False) -> dict
 * `indexed` — notes newly added to the vector store.
 * `updated` — notes whose hash changed and were re-embedded.
 * `skipped` — notes that failed frontmatter validation (counted in `errors`).
-* `errors` — list of `"path: reason"` strings.
+* `errors` — file diagnostics and run-level failures. An empty list indicates success.
 
-Orphan note ids (present in the store but no longer on disk) are deleted on
-every run; orphan deletions are not separately counted.
+An invalid scan, duplicate ID, identity mismatch, empty scan or complete
+replacement of the existing ID set stops ingest before any note changes.
+The CLI prints the JSON report and exits with code 1 on failure. MCP clients
+must check `errors` even when `indexed` or `updated` is positive.
 
-After every successful run, `last_ingest.json` is written under
-`ZETTELKASTEN_CHROMA_PATH` with an ISO-8601 timestamp.
+If parsing, embedding or upserting one note fails, valid updates still apply.
+The run skips orphan deletion. Fix the errors and retry. A clean run removes
+IDs missing from the scan and atomically replaces `last_ingest.json` in
+`ZETTELKASTEN_CHROMA_PATH`. The timestamp records the last successful run.
+Writes are per note. A storage error during deletion can leave earlier
+deletions applied and the previous timestamp in place.
 
 ---
 
@@ -114,6 +120,7 @@ status() -> dict
 |---|---|
 | `parse-error: <reason>` | `parse_note` raised `InvalidNote`; `<reason>` is the specific validation failure |
 | `read-error: <os-error>` | File existed during walk but could not be read |
+| `duplicate-id: <id>` | Another file already uses this ID |
 | `unindexed` | File parsed successfully but is absent from the vector store (e.g. ingest has not run yet, or embedding previously failed) |
 
 `last_ingest` is `null` if no successful ingest has ever completed.

@@ -1,7 +1,7 @@
 """Tests for :mod:`zettelkasten_mcp.store`.
 
-All tests run against an in-memory Chroma instance injected via the
-``chroma_client`` fixture — no disk or network side effects.
+All tests run against an isolated Chroma instance injected via the
+``chroma_client`` fixture — no shared database or network calls.
 
 Covers:
 

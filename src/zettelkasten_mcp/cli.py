@@ -10,7 +10,6 @@ import typer
 
 from zettelkasten_mcp import __version__
 from zettelkasten_mcp.config import Settings, get_settings
-from zettelkasten_mcp.store import ChromaStore
 
 app = typer.Typer(
     name="zettelkasten-mcp",
@@ -52,7 +51,7 @@ def serve(
 @app.command()
 def ingest(
     vault: Optional[Path] = typer.Option(None, "--vault", help="Override ZETTELKASTEN_VAULT_PATH."),
-    full: bool = typer.Option(False, "--full", help="Rebuild the entire index from scratch."),
+    full: bool = typer.Option(False, "--full", help="Re-embed all notes with the same safety checks."),
 ) -> None:
     """Run an ingest (incremental by default, full reindex with --full)."""
     settings = _load_settings(vault)
@@ -60,9 +59,10 @@ def ingest(
     # Chroma / Ollama importable at CLI introspection time.
     from zettelkasten_mcp.server import run_ingest
 
-    store = ChromaStore(settings)
-    report = run_ingest(settings, store, full=full)
+    report = run_ingest(settings, full=full)
     _print_json(report.model_dump())
+    if report.errors:
+        raise typer.Exit(1)
 
 
 @app.command()

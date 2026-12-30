@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Bind collections to the vault, model name and active directory scope. Rebuild legacy indexes in a fresh directory.
+- Reject unsafe scans and duplicate IDs. Retain valid updates on partial runs, defer pruning and preserve the last successful timestamp. The CLI exits with code 1 and prints JSON diagnostics on failure.
+
 ### Added
 - `config.Settings` — Pydantic BaseSettings with `ZETTELKASTEN_` env prefix, `.env` support, CSV parsing for list fields, `~` expansion for path fields.
 - `models` — `NoteType` enum, `Note`, `SearchResult`, `IngestReport`, `CoverageGap`, `StatusReport`.

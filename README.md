@@ -36,6 +36,14 @@ zettelkasten-mcp status                 # Print index stats as JSON
 zettelkasten-mcp ingest --vault PATH    # Override vault path for this run
 ```
 
+**Upgrading an existing index?** Keep the old directory and set
+`ZETTELKASTEN_CHROMA_PATH` to a new one. Each collection now records its
+vault, embedding model name and active directory scope. See the
+[rebuild instructions](docs/RAG-SETUP.md#5-first-ingest).
+
+Check `errors` after ingest. The CLI exits with code 1 on a failed or partial
+run. Valid edits can succeed while deletions wait for a clean run.
+
 ## Quick start
 
 ```bash

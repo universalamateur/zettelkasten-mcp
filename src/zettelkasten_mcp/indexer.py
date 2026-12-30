@@ -106,25 +106,51 @@ def parse_note(path: Path) -> Note:
         raise InvalidNote(path, f"schema validation failed: {exc.errors()[0]['msg']}") from exc
 
 
-def iter_vault_files(settings: Settings) -> Iterator[Path]:
-    """Yield markdown files under ``settings.vault_path`` respecting index_dirs / skip_dirs.
-
-    ``settings.index_dirs`` acts as an allow-list of vault-relative roots. Any
-    path whose first segment is in ``settings.skip_dirs`` is dropped, which
-    also covers nested exclusions (e.g. ``notes/artifacts`` if ``artifacts``
-    is skipped).
-    """
-    vault = settings.vault_path
-    skip = set(settings.skip_dirs)
-    for rel_root in settings.index_dirs:
-        root = vault / rel_root
-        if not root.exists():
+def vault_roots(settings: Settings) -> list[Path]:
+    """Resolve the active allow-list, keeping optional roots absent on first use."""
+    vault = settings.vault_path.resolve(strict=True)
+    if not vault.is_dir():
+        raise NotADirectoryError(str(vault))
+    roots = set()
+    for name in settings.index_dirs:
+        rel = Path(name)
+        if rel.is_absolute() or ".." in rel.parts:
+            raise ValueError(f"Expected a vault-relative directory: {name}")
+        if set(rel.parts).intersection(settings.skip_dirs):
             continue
-        for path in root.rglob("*.md"):
-            rel_parts = path.relative_to(vault).parts
-            if any(part in skip for part in rel_parts):
-                continue
-            yield path
+        root = vault / rel
+        try:
+            resolved = root.resolve(strict=True)
+        except FileNotFoundError:
+            continue
+        if resolved != root or not root.is_dir():
+            raise ValueError(f"Expected a real directory inside the vault: {root}")
+        roots.add(root)
+    if not roots:
+        raise ValueError(f"No active index directories under {vault}")
+    return sorted(roots)
+
+
+def _raise_walk_error(error: OSError) -> None:
+    raise error
+
+
+def iter_vault_files(settings: Settings) -> Iterator[Path]:
+    """Walk allowed roots without silently ignoring traversal errors or following links."""
+    skip = set(settings.skip_dirs)
+    for root in vault_roots(settings):
+        for directory, dirs, files in root.walk(on_error=_raise_walk_error):
+            dirs[:] = [name for name in dirs if name not in skip]
+            for name in files:
+                if name in skip:
+                    continue
+                path = directory / name
+                if path.is_symlink():
+                    raise ValueError(f"Refusing symbolic link in index scope: {path}")
+                if name.endswith(".md"):
+                    if not path.is_file():
+                        raise ValueError(f"Expected a regular markdown file: {path}")
+                    yield path
 
 
 def embed_text(text: str, settings: Settings) -> list[float]:

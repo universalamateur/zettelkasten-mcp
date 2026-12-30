@@ -12,6 +12,7 @@ query, which keeps metadata lean and is cheap at Zettelkasten scales.
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from typing import Any
 
@@ -20,6 +21,7 @@ from chromadb.api import ClientAPI
 from chromadb.api.models.Collection import Collection
 
 from zettelkasten_mcp.config import Settings
+from zettelkasten_mcp.indexer import vault_roots
 from zettelkasten_mcp.models import Note, SearchResult
 
 _COLLECTION = "vault"
@@ -34,12 +36,38 @@ def _blob_to_tags(blob: str) -> list[str]:
     return [t for t in blob.split("|") if t]
 
 
+def _identity(settings: Settings) -> str:
+    """Bind the collection to its resolved source, embedding space and active scope."""
+    return json.dumps(
+        {
+            "vault": str(settings.vault_path.resolve(strict=True)),
+            "model": settings.embedding_model,
+            "roots": [str(root) for root in vault_roots(settings)],
+            "skip": sorted(set(settings.skip_dirs)),
+        },
+        sort_keys=True,
+    )
+
+
 class ChromaStore:
     """Thin facade over a ChromaDB persistent collection."""
 
     def __init__(self, settings: Settings, *, client: ClientAPI | None = None) -> None:
+        identity = _identity(settings)
         self._client: ClientAPI = client or chromadb.PersistentClient(path=str(settings.chroma_path))
-        self._collection: Collection = self._client.get_or_create_collection(name=_COLLECTION)
+        self._collection: Collection = self._client.get_or_create_collection(
+            name=_COLLECTION, metadata={"index_identity": identity}
+        )
+        self.check_identity(settings)
+
+    def check_identity(self, settings: Settings) -> None:
+        """Reject legacy or mismatched collections before reading or writing notes."""
+        identity = (self._collection.metadata or {}).get("index_identity")
+        if identity != _identity(settings):
+            raise ValueError(
+                "Missing or mismatched index identity. Check the vault, model and directories "
+                "or rebuild in a new ZETTELKASTEN_CHROMA_PATH."
+            )
 
     # --- write path ---------------------------------------------------------
 

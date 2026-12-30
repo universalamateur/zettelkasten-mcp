@@ -33,10 +33,8 @@ ollama pull nomic-embed-text
 
 Any Ollama embedding model works; override with `ZETTELKASTEN_EMBEDDING_MODEL`.
 
-> **Warning:** changing the embedding model after ingest invalidates the
-> existing Chroma collection (vector dim mismatch or semantic drift). Run
-> `zettelkasten-mcp ingest --full` after any model change. Deleting the Chroma
-> directory is also safe.
+Use a separate index directory for each embedding model. When replacing
+a model under the same name, follow the rebuild steps below as well.
 
 ## 3. Install zettelkasten-mcp
 
@@ -76,6 +74,22 @@ All variables (see [`.env.example`](../.env.example)):
 A `.env` file in the current directory or the vault root is auto-loaded.
 
 ## 5. First ingest
+
+For an upgrade from an unbound index, a new vault, a model change or an
+intentional change of scope, select a **new, unused** directory. Keep the
+old directory for recovery. Set the same path in your MCP client and restart it.
+
+```bash
+export ZETTELKASTEN_CHROMA_PATH="$HOME/.local/share/zettelkasten-rag-v2"
+```
+
+The collection records the resolved vault path, model name, active index
+roots and skip list. Restore missing mounts or directories before retrying.
+A newly present optional root also changes the scope. Traversal errors,
+symbolic links inside the scan and duplicate IDs stop the run. An empty
+scan or a set of entirely new IDs cannot clear the current collection.
+`--full` keeps these checks in place.
+
 
 ```bash
 zettelkasten-mcp ingest --full
@@ -138,4 +152,4 @@ memory configuration — not yet tested at that scale.
 **Results look irrelevant**
 Try a different embedding model. `nomic-embed-text` is a good default, but
 domain-specific models (e.g. `mxbai-embed-large`) may rank differently. After
-switching models, run `zettelkasten-mcp ingest --full`.
+switching models, use a fresh directory as described in step 5.
