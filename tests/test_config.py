@@ -91,3 +91,18 @@ def test_extra_fields_ignored(tmp_path: Path) -> None:
     """Unknown keys do not raise — extra=ignore is set by model_config."""
     s = Settings(vault_path=tmp_path, unknown_field="x")  # type: ignore[call-arg]
     assert not hasattr(s, "unknown_field")
+
+
+@pytest.mark.parametrize("value", ['["notes", "indexes"]', " notes , indexes "])
+def test_directory_env_formats(monkeypatch, tmp_path, value):
+    monkeypatch.setenv("ZETTELKASTEN_INDEX_DIRS", value)
+    monkeypatch.setenv("ZETTELKASTEN_SKIP_DIRS", value)
+    settings = Settings(vault_path=tmp_path)
+    assert settings.index_dirs == settings.skip_dirs == ["notes", "indexes"]
+
+
+@pytest.mark.parametrize("value", ['["notes", 1]', '["notes"'])
+def test_invalid_directory_json_rejected(monkeypatch, tmp_path, value):
+    monkeypatch.setenv("ZETTELKASTEN_INDEX_DIRS", value)
+    with pytest.raises(ValidationError):
+        Settings(vault_path=tmp_path)

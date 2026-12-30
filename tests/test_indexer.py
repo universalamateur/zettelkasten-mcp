@@ -19,16 +19,8 @@ from pathlib import Path
 import pytest
 
 from zettelkasten_mcp.config import Settings
-from zettelkasten_mcp.indexer import (
-    InvalidNote,
-    compute_hash,
-    embed_text,
-    iter_vault_files,
-    parse_note,
-    strip_markdown,
-)
+from zettelkasten_mcp.indexer import InvalidNote, compute_hash, embed_text, iter_vault_files, parse_note, strip_markdown
 from zettelkasten_mcp.models import NoteType
-
 
 # --- compute_hash ----------------------------------------------------------
 
@@ -139,9 +131,7 @@ def test_iter_vault_files_default_dirs(settings: Settings) -> None:
     assert not any(r.startswith("projects/") for r in rels)
 
 
-def test_iter_vault_files_includes_projects_when_opted_in(
-    sample_vault: Path, tmp_path: Path
-) -> None:
+def test_iter_vault_files_includes_projects_when_opted_in(sample_vault: Path, tmp_path: Path) -> None:
     s = Settings(
         vault_path=sample_vault,
         chroma_path=tmp_path / "chroma",

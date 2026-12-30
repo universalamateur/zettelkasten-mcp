@@ -26,17 +26,17 @@ search(
 
 | Name | Type | Purpose |
 |---|---|---|
-| `query` | `str` | Natural-language query. Embedded via Ollama, compared to stored note vectors by cosine distance. |
+| `query` | `str` | Natural-language query. Embedded via Ollama, compared to stored note vectors by squared L2 distance. |
 | `tags` | `list[str] \| None` | Require every listed tag on returned notes. Applied client-side after vector retrieval. |
 | `type` | `str \| None` | Filter by note type (`permanent`, `literature`, `project`, `index`). Server-side filter. |
-| `since` | `str \| None` | ISO-8601 date (`YYYY-MM-DD`). Only notes with `updated >= since` are returned. Server-side filter. |
+| `since` | `str \| None` | ISO-8601 date (`YYYY-MM-DD`). Inclusive numeric day comparison. Uses `created` when `updated` is absent. |
 | `limit` | `int` | Maximum rows to return. Default 10. |
 
 **Returns** — list of dicts, each with:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `id` | `str` | Note id (kebab-case, matches filename without `.md`) |
+| `id` | `str` | Stable note ID |
 | `type` | `str` | Note type |
 | `tags` | `list[str]` | All tags on the note |
 | `score` | `float` | ChromaDB distance — **lower is closer** |
@@ -71,13 +71,15 @@ ingest(path: str | None = None, full: bool = False) -> dict
 {"indexed": 7, "updated": 0, "skipped": 0, "errors": []}
 ```
 
-* `indexed` — notes newly added to the vector store.
-* `updated` — notes whose hash changed and were re-embedded.
+* `indexed` — new notes, or all successfully re-embedded notes on a full run.
+* `updated` — incremental edits and metadata-only path repairs.
 * `skipped` — notes that failed frontmatter validation (counted in `errors`).
 * `errors` — file diagnostics and run-level failures. An empty list indicates success.
 
 An invalid scan, duplicate ID, identity mismatch, empty scan or complete
 replacement of the existing ID set stops ingest before any note changes.
+A previously populated root that becomes empty blocks pruning until restored
+or [explicitly confirmed on the CLI](RAG-SETUP.md#6-incremental-ingest).
 The CLI prints the JSON report and exits with code 1 on failure. MCP clients
 must check `errors` even when `indexed` or `updated` is positive.
 
@@ -106,8 +108,9 @@ status() -> dict
 {
   "total_indexed": 7,
   "last_ingest": "2026-04-17T12:34:56",
+  "last_ingest_succeeded": false,
   "by_type": {"permanent": 4, "literature": 2, "index": 1},
-  "by_tag": {"zettelkasten": 3, "rag": 2, "ollama": 1, ...},
+  "by_tag": {"zettelkasten": 3, "rag": 2, "ollama": 1},
   "coverage_gaps": [
     {"path": "/vault/notes/broken.md", "reason": "parse-error: invalid type: 'fleeting'"}
   ]
@@ -121,9 +124,16 @@ status() -> dict
 | `parse-error: <reason>` | `parse_note` raised `InvalidNote`; `<reason>` is the specific validation failure |
 | `read-error: <os-error>` | File existed during walk but could not be read |
 | `duplicate-id: <id>` | Another file already uses this ID |
+| `stale-path` | The ID moved. Incremental ingest repairs its path without calling the embedding model. |
+| `stale-content` | The file content differs from the stored hash. |
+| `missing-source` | A stored ID was absent from the scan. Verify the source before pruning. |
 | `unindexed` | File parsed successfully but is absent from the vector store (e.g. ingest has not run yet, or embedding previously failed) |
 
 `last_ingest` is `null` if no successful ingest has ever completed.
+`last_ingest_succeeded` describes attempts that reached this index. It is
+`null` before the first attempt, `false` during an incomplete or failed
+attempt and `true` after a successful run. A rejected identity leaves
+the previous index untouched. Check coverage separately for later file edits.
 
 ---
 

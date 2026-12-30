@@ -38,26 +38,23 @@ a model under the same name, follow the rebuild steps below as well.
 
 ## 3. Install zettelkasten-mcp
 
-Pick one:
+From a source checkout, use Python 3.12 and Poetry 2. Run the following in a fresh shell.
+Keep the old application environment and its original index together for rollback.
 
 ```bash
-pipx install zettelkasten-mcp                 # recommended — isolated
-pip install zettelkasten-mcp                  # into current venv
-poetry add zettelkasten-mcp                   # Poetry project
-```
-
-Check:
-
-```bash
-zettelkasten-mcp version
+poetry install
+poetry run zettelkasten-mcp version
 ```
 
 ## 4. Configure
 
-Minimum — point it at your vault:
+Set both paths before starting the CLI or MCP server. For the synthetic example,
+choose a new empty directory outside your vault. For a permanent vault use a new
+persistent directory you control.
 
 ```bash
-export ZETTELKASTEN_VAULT_PATH="$HOME/vault"
+export ZETTELKASTEN_VAULT_PATH="$PWD/tests/fixtures/sample_vault"
+export ZETTELKASTEN_CHROMA_PATH="$(mktemp -d)"
 ```
 
 All variables (see [`.env.example`](../.env.example)):
@@ -71,28 +68,32 @@ All variables (see [`.env.example`](../.env.example)):
 | `ZETTELKASTEN_INDEX_DIRS` | `notes,literature,indexes` |
 | `ZETTELKASTEN_SKIP_DIRS` | `journals,Customer,.git,artifacts` |
 
-A `.env` file in the current directory or the vault root is auto-loaded.
+The CLI reads `.env` in its working directory. Both directory lists accept
+comma-separated names or JSON arrays of strings. Keep the Ollama URL local
+if note text must stay on this machine.
 
 ## 5. First ingest
 
-For an upgrade from an unbound index, a new vault, a model change or an
-intentional change of scope, select a **new, unused** directory. Keep the
-old directory for recovery. Set the same path in your MCP client and restart it.
+### Upgrading an existing index
+
+1. Stop the previous server. Keep its environment, settings and index directory for rollback.
+2. Select a fresh directory as in step 4. An existing database without a matching
+   `index_identity.json` is refused before Chroma can run migrations. Do not copy
+   markers between indexes. Earlier versions, including indexes without numeric
+   date metadata, require a rebuild.
+3. Build from the original Markdown files. Check the report, counts, coverage
+   and a known search before changing the MCP client.
+4. Configure the client with the new executable and both paths. Restart it and
+   verify the search again. To roll back, stop the new server and restore the old
+   executable, settings and directory together.
+
+The index records its schema, resolved vault path, model name, active index roots
+and skip list. Restore missing mounts first. A deliberate change in scope,
+including a newly present root, requires a fresh directory. Rebuild when changing
+the underlying model even if its name stays the same.
 
 ```bash
-export ZETTELKASTEN_CHROMA_PATH="$HOME/.local/share/zettelkasten-rag-v2"
-```
-
-The collection records the resolved vault path, model name, active index
-roots and skip list. Restore missing mounts or directories before retrying.
-A newly present optional root also changes the scope. Traversal errors,
-symbolic links inside the scan and duplicate IDs stop the run. An empty
-scan or a set of entirely new IDs cannot clear the current collection.
-`--full` keeps these checks in place.
-
-
-```bash
-zettelkasten-mcp ingest --full
+poetry run zettelkasten-mcp ingest --full
 ```
 
 Expected output:
@@ -111,20 +112,32 @@ Expected output:
 Check health:
 
 ```bash
-zettelkasten-mcp status
+poetry run zettelkasten-mcp status
 ```
 
-Non-zero `coverage_gaps` point at files that failed frontmatter validation —
-fix them and re-run ingest. Detail on every gap reason is in
-[`docs/API.md`](API.md#status).
+For the fixture, expect seven notes, `last_ingest_succeeded: true` and an empty
+`coverage_gaps` list. See the [status fields](API.md#status). Verify that
+`search(query="atomic notes", since="2026-03-02")` returns `atomic-notes`
+and a later date returns no results.
 
 ## 6. Incremental ingest
 
-Subsequent runs are near-instant — only changed files are re-embedded:
+Run one writer per index. A clean run updates changed content, repairs paths
+after renames and prunes missing IDs. Per-note failures keep valid updates,
+skip pruning and return exit code 1. Fix the problem and retry.
 
 ```bash
-zettelkasten-mcp ingest
+poetry run zettelkasten-mcp ingest
 ```
+
+A missing root, an empty vault, duplicate IDs and a complete replacement
+of the ID set block writes to notes, even with `--full`. If a previously
+populated root is empty, check its mount and synchronisation first. Only
+after verifying an intentional deletion, confirm each empty root by its
+vault-relative name on the CLI, for example
+`poetry run zettelkasten-mcp ingest --allow-empty-root notes`.
+This authorises deletion of the missing records in that root. The MCP tool
+cannot give this confirmation. An entirely empty scan remains blocked.
 
 ## 7. Wire it into an MCP client
 

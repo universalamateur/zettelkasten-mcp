@@ -23,7 +23,6 @@ from zettelkasten_mcp.config import Settings
 from zettelkasten_mcp.models import Note, NoteType
 from zettelkasten_mcp.store import ChromaStore, _blob_to_tags, _tags_to_blob
 
-
 # --- helpers --------------------------------------------------------------
 
 
@@ -49,7 +48,7 @@ def _make_note(
     )
 
 
-def _build_store(settings: Settings, chroma_client) -> ChromaStore:  # type: ignore[no-untyped-def]
+def _build_store(settings: Settings, chroma_client) -> ChromaStore:
     return ChromaStore(settings, client=chroma_client)
 
 
@@ -70,19 +69,19 @@ def test_tag_blob_empty() -> None:
 # --- upsert / get_hash / delete -------------------------------------------
 
 
-def test_upsert_and_get_hash(settings: Settings, chroma_client, deterministic_embedding) -> None:  # type: ignore[no-untyped-def]
+def test_upsert_and_get_hash(settings: Settings, chroma_client, deterministic_embedding) -> None:
     store = _build_store(settings, chroma_client)
     note = _make_note("a")
     store.upsert(note, deterministic_embedding(note.body))
     assert store.get_hash("a") == "hash-a"
 
 
-def test_get_hash_returns_none_for_missing(settings: Settings, chroma_client) -> None:  # type: ignore[no-untyped-def]
+def test_get_hash_returns_none_for_missing(settings: Settings, chroma_client) -> None:
     store = _build_store(settings, chroma_client)
     assert store.get_hash("does-not-exist") is None
 
 
-def test_upsert_replaces_existing(settings: Settings, chroma_client, deterministic_embedding) -> None:  # type: ignore[no-untyped-def]
+def test_upsert_replaces_existing(settings: Settings, chroma_client, deterministic_embedding) -> None:
     store = _build_store(settings, chroma_client)
     note = _make_note("a", body="first")
     store.upsert(note, deterministic_embedding(note.body))
@@ -95,7 +94,7 @@ def test_upsert_replaces_existing(settings: Settings, chroma_client, determinist
     assert store.indexed_ids() == {"a"}
 
 
-def test_delete(settings: Settings, chroma_client, deterministic_embedding) -> None:  # type: ignore[no-untyped-def]
+def test_delete(settings: Settings, chroma_client, deterministic_embedding) -> None:
     store = _build_store(settings, chroma_client)
     note = _make_note("a")
     store.upsert(note, deterministic_embedding(note.body))
@@ -109,7 +108,7 @@ def test_delete(settings: Settings, chroma_client, deterministic_embedding) -> N
 # --- indexed_ids / stats --------------------------------------------------
 
 
-def test_indexed_ids_and_stats(settings: Settings, chroma_client, deterministic_embedding) -> None:  # type: ignore[no-untyped-def]
+def test_indexed_ids_and_stats(settings: Settings, chroma_client, deterministic_embedding) -> None:
     store = _build_store(settings, chroma_client)
     store.upsert(_make_note("n1", type_=NoteType.PERMANENT, tags=["a", "b"]), deterministic_embedding("n1"))
     store.upsert(_make_note("n2", type_=NoteType.PERMANENT, tags=["a"]), deterministic_embedding("n2"))
@@ -126,7 +125,7 @@ def test_indexed_ids_and_stats(settings: Settings, chroma_client, deterministic_
 # --- query ---------------------------------------------------------------
 
 
-def _seed_for_query(store: ChromaStore, embed) -> None:  # type: ignore[no-untyped-def]
+def _seed_for_query(store: ChromaStore, embed) -> None:
     store.upsert(
         _make_note("n1", type_=NoteType.PERMANENT, tags=["rag", "ollama"], body="rag with ollama"),
         embed("rag with ollama"),
@@ -147,9 +146,7 @@ def _seed_for_query(store: ChromaStore, embed) -> None:  # type: ignore[no-untyp
     )
 
 
-def test_query_without_filters_returns_all(
-    settings: Settings, chroma_client, deterministic_embedding
-) -> None:  # type: ignore[no-untyped-def]
+def test_query_without_filters_returns_all(settings: Settings, chroma_client, deterministic_embedding) -> None:
     store = _build_store(settings, chroma_client)
     _seed_for_query(store, deterministic_embedding)
 
@@ -157,7 +154,7 @@ def test_query_without_filters_returns_all(
     assert {h.id for h in hits} == {"n1", "n2", "l1"}
 
 
-def test_query_type_filter(settings: Settings, chroma_client, deterministic_embedding) -> None:  # type: ignore[no-untyped-def]
+def test_query_type_filter(settings: Settings, chroma_client, deterministic_embedding) -> None:
     store = _build_store(settings, chroma_client)
     _seed_for_query(store, deterministic_embedding)
 
@@ -166,9 +163,7 @@ def test_query_type_filter(settings: Settings, chroma_client, deterministic_embe
     assert all(h.type == "literature" for h in hits)
 
 
-def test_query_tags_filter_requires_all(
-    settings: Settings, chroma_client, deterministic_embedding
-) -> None:  # type: ignore[no-untyped-def]
+def test_query_tags_filter_requires_all(settings: Settings, chroma_client, deterministic_embedding) -> None:
     store = _build_store(settings, chroma_client)
     _seed_for_query(store, deterministic_embedding)
 
@@ -177,7 +172,7 @@ def test_query_tags_filter_requires_all(
     assert {h.id for h in hits} == {"n1"}
 
 
-def test_query_since_filter(settings: Settings, chroma_client, deterministic_embedding) -> None:  # type: ignore[no-untyped-def]
+def test_query_since_filter(settings: Settings, chroma_client, deterministic_embedding) -> None:
     store = _build_store(settings, chroma_client)
     store.upsert(
         _make_note("old", created=date(2025, 1, 1)),
@@ -192,7 +187,7 @@ def test_query_since_filter(settings: Settings, chroma_client, deterministic_emb
     assert {h.id for h in hits} == {"new"}
 
 
-def test_query_limit_respected(settings: Settings, chroma_client, deterministic_embedding) -> None:  # type: ignore[no-untyped-def]
+def test_query_limit_respected(settings: Settings, chroma_client, deterministic_embedding) -> None:
     store = _build_store(settings, chroma_client)
     _seed_for_query(store, deterministic_embedding)
 
@@ -200,7 +195,7 @@ def test_query_limit_respected(settings: Settings, chroma_client, deterministic_
     assert len(hits) == 2
 
 
-def test_query_snippet_truncated(settings: Settings, chroma_client, deterministic_embedding) -> None:  # type: ignore[no-untyped-def]
+def test_query_snippet_truncated(settings: Settings, chroma_client, deterministic_embedding) -> None:
     """Snippet must be at most _SNIPPET_LEN characters."""
     from zettelkasten_mcp.store import _SNIPPET_LEN
 
@@ -210,3 +205,14 @@ def test_query_snippet_truncated(settings: Settings, chroma_client, deterministi
 
     hits = store.query(deterministic_embedding("x"), limit=1)
     assert len(hits[0].snippet) <= _SNIPPET_LEN
+
+
+def test_since_includes_boundary_and_falls_back_to_creation(settings, chroma_client, deterministic_embedding):
+    store = _build_store(settings, chroma_client)
+    vector = deterministic_embedding("test")
+    day = date(2026, 3, 2)
+    store.upsert(_make_note("created", created=day), vector)
+    store.upsert(_make_note("edited", created=date(2025, 1, 1), updated=day), vector)
+    store.upsert(_make_note("older", created=date(2026, 3, 1)), vector)
+    assert {hit.id for hit in store.query(vector, since=day, type_="permanent")} == {"created", "edited"}
+    assert store.query(vector, since=date(2026, 3, 3)) == []

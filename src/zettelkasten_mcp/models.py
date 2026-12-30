@@ -62,7 +62,7 @@ class CoverageGap(BaseModel):
     """A single problem found during ``status`` reporting."""
 
     path: str
-    reason: str = Field(..., description="missing-frontmatter | unknown-tags | unindexed | invalid-type")
+    reason: str
 
 
 class StatusReport(BaseModel):
@@ -70,6 +70,7 @@ class StatusReport(BaseModel):
 
     total_indexed: int = 0
     last_ingest: datetime | None = None
+    last_ingest_succeeded: bool | None = None
     by_type: dict[str, int] = Field(default_factory=dict)
     by_tag: dict[str, int] = Field(default_factory=dict)
     coverage_gaps: list[CoverageGap] = Field(default_factory=list)

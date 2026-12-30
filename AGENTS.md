@@ -86,14 +86,14 @@ All structured data goes through Pydantic models in `models.py`. Tools accept pr
 
 ### Metadata storage
 
-ChromaDB metadata must be scalar. Tags are stored as a pipe-delimited blob (`"|tag-a|tag-b|"`). Filtering:
+Tags are stored as a pipe-delimited blob (`"|tag-a|tag-b|"`). Filtering:
 
-- **Server-side (Chroma):** `type`, `updated_iso` (`$gte` for `since`).
+- **Server-side (Chroma):** `type`, `updated_day` (`$gte` for `since`).
 - **Client-side (post-query):** tag membership (require all listed tags). Overfetch `n_results * 5` to keep returned size stable.
 
 ### Incremental ingest
 
-A note is re-embedded only if `content_hash` (SHA-256 of raw file contents) changes. Orphans (IDs in Chroma no longer on disk) are deleted at the end of every pass.
+A note is re-embedded only if `content_hash` (SHA-256 of raw file contents) changes. Repair path-only changes without re-embedding. Prune only after a clean pass with a matching index identity and validated roots. See docs/RAG-SETUP.md for migration and empty-root safeguards.
 
 ## MCP tools (the public contract)
 
@@ -117,7 +117,7 @@ Adding a tool requires: a new Pydantic model for any structured response, a docs
 | `ZETTELKASTEN_INDEX_DIRS` | No | `notes,literature,indexes` | Vault-relative dirs to index |
 | `ZETTELKASTEN_SKIP_DIRS` | No | `journals,Customer,.git,artifacts` | Dirs to skip |
 
-`.env` files in the vault root or CWD are loaded automatically.
+The current working directory supplies the optional `.env` file.
 
 ## Frontmatter contract
 
@@ -142,7 +142,7 @@ Files missing any required field are **skipped** during ingest and reported as `
 `__version__` in `src/zettelkasten_mcp/__init__.py` is the single source of truth. A release bumps:
 
 1. `src/zettelkasten_mcp/__init__.py` `__version__`
-2. `pyproject.toml` `[project] version` and `[tool.poetry] version`
+2. `pyproject.toml` `[project] version`
 3. `CHANGELOG.md` — new heading, move `[Unreleased]` items under it
 4. Run `poetry lock` to refresh `poetry.lock`
 

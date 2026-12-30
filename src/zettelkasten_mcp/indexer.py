@@ -89,15 +89,19 @@ def parse_note(path: Path) -> Note:
     created = _coerce_date(meta["created"], "created", path)
     updated = _coerce_date(meta["updated"], "updated", path) if meta.get("updated") else None
 
+    tags = meta["tags"]
+    related = meta.get("related", [])
+    if not isinstance(tags, list) or not isinstance(related, list):
+        raise InvalidNote(path, "tags and related must be lists")
     try:
         return Note(
             id=str(meta["id"]),
             type=note_type,
-            tags=list(meta["tags"]),
+            tags=tags,
             created=created,
             source=str(meta["source"]),
             updated=updated,
-            related=list(meta.get("related", []) or []),
+            related=related,
             body=strip_markdown(post.content),
             path=path.resolve(),
             content_hash=compute_hash(raw),

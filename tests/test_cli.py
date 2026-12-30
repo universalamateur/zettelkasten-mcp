@@ -117,3 +117,55 @@ def test_partial_ingest_reports_failure(sample_vault: Path, tmp_path: Path, monk
     assert data["indexed"] == 7 and data["skipped"] == 1
     assert "broken.md" in data["errors"][0]
     assert not (tmp_path / "db/last_ingest.json").exists()
+
+
+@pytest.mark.usefixtures("patched_ollama")
+def test_full_flag_and_override_are_scoped(sample_vault, tmp_path, monkeypatch):
+    import os
+
+    original = str(tmp_path / "other")
+    monkeypatch.setenv("ZETTELKASTEN_VAULT_PATH", original)
+    monkeypatch.setenv("ZETTELKASTEN_CHROMA_PATH", str(tmp_path / "db"))
+    for options, expected in [([], 7), ([], 0), (["--full"], 7)]:
+        result = runner.invoke(app, ["ingest", "--vault", str(sample_vault), *options])
+        assert result.exit_code == 0, result.stdout
+        assert json.loads(result.stdout)["indexed"] == expected
+        assert os.environ["ZETTELKASTEN_VAULT_PATH"] == original
+    result = runner.invoke(app, ["status", "--vault", str(sample_vault)])
+    assert json.loads(result.stdout)["last_ingest_succeeded"] is True
+    assert os.environ["ZETTELKASTEN_VAULT_PATH"] == original
+
+
+@pytest.mark.usefixtures("patched_ollama")
+def test_cli_requires_exact_empty_root_confirmation(sample_vault, tmp_path, monkeypatch):
+    vault = _copy_vault(sample_vault, tmp_path / "vault")
+    db = tmp_path / "db"
+    monkeypatch.setenv("ZETTELKASTEN_VAULT_PATH", str(vault))
+    monkeypatch.setenv("ZETTELKASTEN_CHROMA_PATH", str(db))
+    assert runner.invoke(app, ["ingest"]).exit_code == 0
+    marker = db / "last_ingest.json"
+    previous = marker.read_bytes()
+    (vault / "notes").rename(vault / "unmounted")
+    (vault / "notes").mkdir()
+    for args in [[], ["--full"], ["--allow-empty-root", "literature"]]:
+        failed = runner.invoke(app, ["ingest", *args])
+        assert failed.exit_code == 1 and "notes" in json.loads(failed.stdout)["errors"][0]
+        state = json.loads(runner.invoke(app, ["status"]).stdout)
+        assert state["total_indexed"] == 7 and state["last_ingest_succeeded"] is False
+        assert len(state["coverage_gaps"]) == 4
+        assert marker.read_bytes() == previous
+    assert runner.invoke(app, ["ingest", "--allow-empty-root", "notes"]).exit_code == 0
+    assert json.loads(runner.invoke(app, ["status"]).stdout)["total_indexed"] == 3
+
+
+def test_serve_override_is_scoped(sample_vault, tmp_path, monkeypatch):
+    from zettelkasten_mcp import server
+
+    monkeypatch.setenv("ZETTELKASTEN_VAULT_PATH", str(tmp_path))
+    previous = server._get_settings()
+    captured = []
+    monkeypatch.setattr(server.mcp, "run", lambda: captured.append(server._get_settings().vault_path))
+    result = runner.invoke(app, ["serve", "--vault", str(sample_vault)])
+    assert result.exit_code == 0
+    assert captured == [sample_vault]
+    assert server._get_settings() is previous

@@ -19,6 +19,8 @@ apply to humans and LLM agents alike.
 
 ## Dev setup
 
+Use Python 3.12 and Poetry 2 with the committed lockfile.
+
 ```bash
 git clone git@gitlab.com:universalamateur1/zettelkasten-mcp.git
 cd zettelkasten-mcp
@@ -33,8 +35,8 @@ vectors. Tests run offline in seconds.
 ## Running pieces locally
 
 ```bash
-export ZETTELKASTEN_VAULT_PATH=$(pwd)/tests/fixtures/sample_vault
-export ZETTELKASTEN_CHROMA_PATH=/tmp/ztk-dev-chroma
+export ZETTELKASTEN_VAULT_PATH="$PWD/tests/fixtures/sample_vault"
+export ZETTELKASTEN_CHROMA_PATH="$(mktemp -d)"
 ollama pull nomic-embed-text
 poetry run zettelkasten-mcp ingest --full
 poetry run zettelkasten-mcp status
@@ -73,7 +75,7 @@ poetry run pytest tests/test_indexer.py -v
 Three places must match (enforced by release checklist):
 
 1. `src/zettelkasten_mcp/__init__.py` — `__version__`
-2. `pyproject.toml` — `[project].version` and `[tool.poetry].version`
+2. `pyproject.toml` — `[project].version`
 3. `CHANGELOG.md` — new section for the version
 
 The `zettelkasten-mcp version` command reads `__init__.py`, so tests will

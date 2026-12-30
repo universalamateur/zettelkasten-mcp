@@ -3,8 +3,10 @@
 zettelkasten-mcp speaks MCP over stdio. Any MCP-compliant client can launch
 it as a subprocess. Below are working configurations for the common ones.
 
-> All examples assume you've already run `zettelkasten-mcp ingest --full` at
-> least once. See [`RAG-SETUP.md`](RAG-SETUP.md) for the pipeline setup.
+> Complete the [source installation and migration checks](RAG-SETUP.md#5-first-ingest)
+> before starting the client. Use the executable path printed by
+> `poetry run which zettelkasten-mcp` and the same two absolute paths used during ingest.
+> Search returns note snippets and absolute paths to the client.
 
 ## Claude Desktop
 
@@ -18,7 +20,8 @@ or `%APPDATA%\Claude\claude_desktop_config.json` (Windows):
       "command": "zettelkasten-mcp",
       "args": ["serve"],
       "env": {
-        "ZETTELKASTEN_VAULT_PATH": "/Users/you/vault"
+        "ZETTELKASTEN_VAULT_PATH": "/Users/you/vault",
+        "ZETTELKASTEN_CHROMA_PATH": "/Users/you/.local/share/vault-v2"
       }
     }
   }
@@ -39,7 +42,8 @@ Add to `~/.claude/mcp.json` or the project-local `.mcp.json`:
       "command": "zettelkasten-mcp",
       "args": ["serve"],
       "env": {
-        "ZETTELKASTEN_VAULT_PATH": "/Users/you/vault"
+        "ZETTELKASTEN_VAULT_PATH": "/Users/you/vault",
+        "ZETTELKASTEN_CHROMA_PATH": "/Users/you/.local/share/vault-v2"
       }
     }
   }
@@ -59,7 +63,8 @@ Cursor reads `~/.cursor/mcp.json`:
       "command": "zettelkasten-mcp",
       "args": ["serve"],
       "env": {
-        "ZETTELKASTEN_VAULT_PATH": "/Users/you/vault"
+        "ZETTELKASTEN_VAULT_PATH": "/Users/you/vault",
+        "ZETTELKASTEN_CHROMA_PATH": "/Users/you/.local/share/vault-v2"
       }
     }
   }
@@ -74,18 +79,18 @@ Any MCP client that supports stdio can launch:
 zettelkasten-mcp serve
 ```
 
-with `ZETTELKASTEN_VAULT_PATH` set in the environment. The server talks JSON-RPC
+with both paths set in the environment. The server talks JSON-RPC
 over stdin/stdout per the MCP spec.
 
 ## Passing a different vault per invocation
 
-The CLI respects `--vault` on all subcommands:
+The CLI respects `--vault` on `serve`, `ingest` and `status`:
 
 ```bash
-zettelkasten-mcp serve --vault /path/to/other-vault
+ZETTELKASTEN_CHROMA_PATH=/path/to/other-index zettelkasten-mcp serve --vault /path/to/other-vault
 ```
 
-Internally this sets `ZETTELKASTEN_VAULT_PATH` before starting the server.
+The override applies to this invocation only. The process environment stays unchanged.
 
 ## Running multiple vaults
 

@@ -12,7 +12,7 @@ from fastmcp.exceptions import ToolError
 
 from zettelkasten_mcp import __version__
 from zettelkasten_mcp.config import Settings, get_settings
-from zettelkasten_mcp.indexer import InvalidNote, embed_text, iter_vault_files, parse_note
+from zettelkasten_mcp.indexer import InvalidNote, embed_text, iter_vault_files, parse_note, vault_roots
 from zettelkasten_mcp.models import CoverageGap, IngestReport, Note, SearchResult, StatusReport
 from zettelkasten_mcp.store import ChromaStore
 
@@ -78,65 +78,101 @@ def _write_last_ingest(settings: Settings, moment: datetime) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _scan(settings: Settings, report: IngestReport) -> dict[str, Note]:
-    """Resolve duplicate IDs before any upsert, including on a full rebuild."""
+def _scan(settings: Settings) -> tuple[dict[str, Note], list[CoverageGap]]:
+    """Use the same diagnostics for ingestion and status, without quoting parser input."""
     notes: dict[str, Note] = {}
+    gaps: list[CoverageGap] = []
     for path in iter_vault_files(settings):
         try:
             note = parse_note(path)
         except InvalidNote as exc:
-            report.skipped += 1
-            report.errors.append(str(exc))
-            continue
+            reason = f"parse-error: {exc.reason}"
         except OSError as exc:
-            report.errors.append(f"{path}: {exc}")
-            continue
+            reason = f"read-error: {exc}"
         except Exception as exc:
-            # Parser exceptions can contain lines of private note text.
-            report.errors.append(f"{path}: cannot parse note ({type(exc).__name__})")
-            continue
-        if note.id in notes:
-            raise ValueError(f"Duplicate ID {note.id!r}: {notes[note.id].path} and {path}")
-        notes[note.id] = note
-    return notes
+            reason = f"parse-error: {type(exc).__name__}"
+        else:
+            if note.id not in notes:
+                notes[note.id] = note
+                continue
+            reason = f"duplicate-id: {note.id} also in {notes[note.id].path}"
+        gaps.append(CoverageGap(path=str(path), reason=reason))
+    return notes, gaps
 
 
-def run_ingest(settings: Settings, store: ChromaStore | None = None, *, full: bool = False) -> IngestReport:
+def _emptied_roots(settings: Settings, indexed: dict[str, tuple[Path, str]], notes: dict[str, Note]) -> set[str]:
+    """An empty mount point can look like a deliberate deletion of every note."""
+    vault = settings.vault_path.resolve(strict=True)
+    return {
+        str(root.relative_to(vault))
+        for root in vault_roots(settings)
+        if any(path.is_relative_to(root) for path, _ in indexed.values())
+        and not any(note.path.is_relative_to(root) for note in notes.values())
+    }
+
+
+def run_ingest(
+    settings: Settings,
+    store: ChromaStore | None = None,
+    *,
+    full: bool = False,
+    allow_empty_roots: tuple[str, ...] = (),
+) -> IngestReport:
     """Apply valid updates. Only a complete, nonempty pass may remove orphans."""
     report = IngestReport()
     try:
-        notes = _scan(settings, report)
+        # Validate the directory before opening Chroma or marking a write attempt.
+        if store is None:
+            store = ChromaStore(settings)
+        else:
+            store.check_identity(settings)
+        settings.chroma_path.mkdir(parents=True, exist_ok=True)
+        incomplete = settings.chroma_path / "ingest_incomplete"
+        incomplete.touch()
+        notes, gaps = _scan(settings)
+        report.errors = [f"{gap.path}: {gap.reason}" for gap in gaps]
+        report.skipped = sum(gap.reason.startswith("parse-error:") for gap in gaps)
+        if any(gap.reason.startswith("duplicate-id:") for gap in gaps):
+            return report
         if not notes:
             if not report.errors:
                 report.errors.append("No markdown notes found. Check the vault and index directories.")
             return report
 
-        if store is None:
-            store = ChromaStore(settings)
-        else:
-            store.check_identity(settings)
-        indexed = store.indexed_ids()
-        if indexed and indexed.isdisjoint(notes):
+        store.check_identity(settings)
+        indexed = store.sources()
+        if indexed and indexed.keys().isdisjoint(notes):
             raise ValueError("No IDs match the existing index. Rebuild in a new ZETTELKASTEN_CHROMA_PATH.")
+        if not report.errors:
+            emptied = _emptied_roots(settings, indexed, notes)
+            if set(allow_empty_roots) != emptied:
+                raise ValueError(
+                    f"Previously populated roots now empty: {sorted(emptied)}. Restore them or supply "
+                    "--allow-empty-root once per intentionally emptied root."
+                )
         for note in notes.values():
+            existing = indexed.get(note.id)
             try:
-                existing_hash = None if full else store.get_hash(note.id)
-                if existing_hash == note.content_hash:
+                if not full and existing and existing[1] == note.content_hash:
+                    if existing[0] != note.path:
+                        store.update_path(note)
+                        report.updated += 1
                     continue
                 store.upsert(note, embed_text(note.body, settings))
             except Exception as exc:
                 report.errors.append(f"{note.path}: {type(exc).__name__}: {exc}")
                 continue
-            if existing_hash is None:
+            if full or existing is None:
                 report.indexed += 1
             else:
                 report.updated += 1
 
         if not report.errors:
             store.check_identity(settings)
-            for orphan_id in indexed - notes.keys():
+            for orphan_id in indexed.keys() - notes.keys():
                 store.delete(orphan_id)
             _write_last_ingest(settings, datetime.now())
+            incomplete.unlink()
     except Exception as exc:
         report.errors.append(f"{type(exc).__name__}: {exc}")
     return report
@@ -216,32 +252,38 @@ def status() -> dict:
     Returns:
         StatusReport with total_indexed, last_ingest, by_type, by_tag, coverage_gaps.
     """
-    settings = _get_settings()
-    store = _get_store()
+    try:
+        return build_status(_get_settings(), _get_store())
+    except (OSError, ValueError) as exc:
+        raise ToolError(str(exc)) from exc
 
+
+def build_status(settings: Settings, store: ChromaStore) -> dict:
+    """Compare stored source paths and hashes against the current vault."""
     total, by_type, by_tag = store.stats()
-    indexed_ids = store.indexed_ids()
+    indexed = store.sources()
+    notes, gaps = _scan(settings)
+    for note in notes.values():
+        stored = indexed.get(note.id)
+        if stored is None:
+            gaps.append(CoverageGap(path=str(note.path), reason="unindexed"))
+        elif stored[1] != note.content_hash:
+            gaps.append(CoverageGap(path=str(note.path), reason="stale-content"))
+        elif stored[0] != note.path:
+            gaps.append(CoverageGap(path=str(note.path), reason="stale-path"))
 
-    gaps: list[CoverageGap] = []
-    seen: set[str] = set()
-    for note_path in iter_vault_files(settings):
-        try:
-            note = parse_note(note_path)
-        except InvalidNote as exc:
-            gaps.append(CoverageGap(path=str(note_path), reason=f"parse-error: {exc.reason}"))
-            continue
-        except OSError as exc:
-            gaps.append(CoverageGap(path=str(note_path), reason=f"read-error: {exc}"))
-            continue
-        if note.id in seen:
-            gaps.append(CoverageGap(path=str(note_path), reason=f"duplicate-id: {note.id}"))
-        seen.add(note.id)
-        if note.id not in indexed_ids:
-            gaps.append(CoverageGap(path=str(note_path), reason="unindexed"))
+    problem_paths = {gap.path for gap in gaps}
+    for key in sorted(indexed.keys() - notes.keys()):
+        path = str(indexed[key][0])
+        if path not in problem_paths:
+            gaps.append(CoverageGap(path=path, reason="missing-source"))
 
+    last = _read_last_ingest(settings)
+    incomplete = (settings.chroma_path / "ingest_incomplete").exists()
     report = StatusReport(
         total_indexed=total,
-        last_ingest=_read_last_ingest(settings),
+        last_ingest=last,
+        last_ingest_succeeded=False if incomplete else (True if last else None),
         by_type=by_type,
         by_tag=by_tag,
         coverage_gaps=gaps,
@@ -260,9 +302,15 @@ def health_check() -> str:
 # ---------------------------------------------------------------------------
 
 
-def main() -> None:
-    """Start the MCP server over stdio."""
-    mcp.run()
+def main(settings: Settings | None = None) -> None:
+    """Start the MCP server with settings scoped to this invocation."""
+    global _settings, _store
+    previous = _settings, _store
+    _settings, _store = settings, None
+    try:
+        mcp.run()
+    finally:
+        _settings, _store = previous
 
 
 if __name__ == "__main__":
