@@ -32,6 +32,18 @@ Ollama is **not** required to run the test suite — `ollama.Client` is
 monkey-patched in `tests/conftest.py` to return deterministic pseudo-random
 vectors. Tests run offline in seconds.
 
+## GitLab CI
+
+Merge requests and pushes to the default branch run one Python 3.12 job.
+It checks the lockfile, syncs the development environment, runs Black,
+isort, flake8, mypy and pytest, then builds the wheel and source distribution.
+GitLab receives the JUnit test report. Both packages stay in the job workspace.
+
+To reproduce the job locally, use Poetry 2.4.2 and run the commands from
+[`validate`](.gitlab-ci.yml) starting with `poetry check --lock --strict`.
+The tests use synthetic fixtures and mocked embeddings. Run the
+[local retrieval checks](docs/RAG-SETUP.md) separately with Ollama.
+
 ## Running pieces locally
 
 ```bash
