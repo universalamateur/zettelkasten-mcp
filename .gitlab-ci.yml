@@ -1,0 +1,29 @@
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
+validate:
+  image: python:3.12-slim
+  stage: test
+  interruptible: true
+  timeout: 15m
+  variables:
+    POETRY_NO_INTERACTION: "1"
+    POETRY_VIRTUALENVS_IN_PROJECT: "true"
+    ANONYMIZED_TELEMETRY: "False"
+  script:
+    - python -m pip install --no-cache-dir --disable-pip-version-check poetry==2.4.2
+    - poetry check --lock --strict
+    - poetry sync --with dev
+    - poetry run black --check src tests
+    - poetry run isort --check-only src tests
+    - poetry run flake8 src tests
+    - poetry run mypy src
+    - poetry run pytest -q --junitxml=report.xml
+    - poetry build
+  artifacts:
+    when: always
+    expire_in: 1 week
+    reports:
+      junit: report.xml

@@ -1,6 +1,6 @@
 """Shared pytest fixtures for the zettelkasten-mcp test suite.
 
-Fixtures here avoid any network or on-disk side effects:
+Fixtures here isolate disk state and avoid network calls:
 
 * ``sample_vault`` points at the synthetic vault checked into
   ``tests/fixtures/sample_vault``.
@@ -8,8 +8,7 @@ Fixtures here avoid any network or on-disk side effects:
   in :func:`zettelkasten_mcp.indexer.parse_note`.
 * ``settings`` yields a :class:`Settings` configured against the sample vault
   with a fresh per-test Chroma path under ``tmp_path``.
-* ``chroma_client`` yields an in-memory Chroma instance that is thrown away
-  after each test.
+* ``chroma_client`` uses a separate temporary database for each test.
 * ``patched_ollama`` monkey-patches :class:`ollama.Client` so every embedding
   call returns a deterministic 384-dim pseudo-random vector — no network
   traffic, no models required.
@@ -53,10 +52,9 @@ def settings(sample_vault: Path, tmp_path: Path) -> Settings:
 
 
 @pytest.fixture
-def chroma_client() -> Iterator[chromadb.api.ClientAPI]:
-    """Ephemeral (in-memory) ChromaDB client; discarded after each test."""
-    client = chromadb.EphemeralClient()
-    yield client
+def chroma_client(tmp_path: Path) -> chromadb.api.ClientAPI:
+    """EphemeralClient shares collections across tests in the same process."""
+    return chromadb.PersistentClient(path=str(tmp_path / "chroma"))
 
 
 def _deterministic_embedding(text: str) -> list[float]:

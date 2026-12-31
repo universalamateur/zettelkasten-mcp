@@ -10,7 +10,6 @@ import typer
 
 from zettelkasten_mcp import __version__
 from zettelkasten_mcp.config import Settings, get_settings
-from zettelkasten_mcp.store import ChromaStore
 
 app = typer.Typer(
     name="zettelkasten-mcp",
@@ -25,11 +24,7 @@ def _print_json(payload: dict) -> None:
 
 
 def _load_settings(vault: Optional[Path]) -> Settings:
-    if vault is not None:
-        import os
-
-        os.environ["ZETTELKASTEN_VAULT_PATH"] = str(vault)
-    return get_settings()
+    return Settings(vault_path=vault) if vault is not None else get_settings()
 
 
 @app.command()
@@ -43,16 +38,19 @@ def serve(
     vault: Optional[Path] = typer.Option(None, "--vault", help="Override ZETTELKASTEN_VAULT_PATH."),
 ) -> None:
     """Start the MCP server over stdio."""
-    _load_settings(vault)
+    settings = _load_settings(vault)
     from zettelkasten_mcp.server import main as serve_main
 
-    serve_main()
+    serve_main(settings)
 
 
 @app.command()
 def ingest(
     vault: Optional[Path] = typer.Option(None, "--vault", help="Override ZETTELKASTEN_VAULT_PATH."),
-    full: bool = typer.Option(False, "--full", help="Rebuild the entire index from scratch."),
+    allow_empty_root: Optional[list[str]] = typer.Option(
+        None, "--allow-empty-root", help="Confirm an intentionally emptied vault-relative root. Repeat per root."
+    ),
+    full: bool = typer.Option(False, "--full", help="Re-embed all notes with the same safety checks."),
 ) -> None:
     """Run an ingest (incremental by default, full reindex with --full)."""
     settings = _load_settings(vault)
@@ -60,9 +58,10 @@ def ingest(
     # Chroma / Ollama importable at CLI introspection time.
     from zettelkasten_mcp.server import run_ingest
 
-    store = ChromaStore(settings)
-    report = run_ingest(settings, store, full=full)
+    report = run_ingest(settings, full=full, allow_empty_roots=tuple(allow_empty_root or ()))
     _print_json(report.model_dump())
+    if report.errors:
+        raise typer.Exit(1)
 
 
 @app.command()
@@ -71,14 +70,14 @@ def status(
 ) -> None:
     """Print index health and coverage gaps as JSON."""
     settings = _load_settings(vault)
-    from zettelkasten_mcp.server import status as status_tool  # reuses tool body
+    from zettelkasten_mcp.server import build_status
+    from zettelkasten_mcp.store import ChromaStore
 
-    # ``status_tool`` is the @mcp.tool wrapper; FastMCP keeps the original
-    # function attached via ``.fn`` so direct invocation works.
-    callable_ = getattr(status_tool, "fn", status_tool)
-    _print_json(callable_())
-    # settings reference kept so type checkers see it is used intentionally.
-    _ = settings
+    try:
+        _print_json(build_status(settings, ChromaStore(settings)))
+    except (OSError, ValueError) as exc:
+        _print_json({"errors": [str(exc)]})
+        raise typer.Exit(1) from exc
 
 
 if __name__ == "__main__":

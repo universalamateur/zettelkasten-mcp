@@ -24,9 +24,8 @@ cli.py ──────────────────────┐
 
 Pydantic `Settings` — single source of runtime config. Loads from
 environment variables (prefix `ZETTELKASTEN_`) with optional `.env`. Validators
-expand `~` on path fields and split CSV strings into lists for the
-`index_dirs` / `skip_dirs` fields. Exposes `get_settings()` which is the
-only entry point.
+expand `~` on path fields and accept CSV and JSON arrays for the
+`index_dirs` / `skip_dirs` fields. The CLI passes explicit vault overrides directly to `Settings`.
 
 ### `models.py`
 
@@ -52,14 +51,14 @@ Pure transformations. No network side effects except `embed_text`:
   on any failure with a specific, stable reason string.
 * `iter_vault_files(settings)` — walks `settings.index_dirs` under
   `settings.vault_path`, drops any path whose relative segments hit
-  `settings.skip_dirs`. Missing `index_dirs` entries are silently skipped.
+  `settings.skip_dirs`. The active roots form part of the index identity.
+  Directory walk errors propagate to the caller.
 * `embed_text(text, settings)` — one Ollama HTTP call per invocation.
 
 ### `store.py`
 
 Thin facade over a persistent ChromaDB collection. Tags are stored as a
-pipe-delimited blob (`|a|b|c|`) in metadata because Chroma only accepts
-scalar metadata values.
+pipe-delimited blob (`|a|b|c|`) in metadata.
 
 * `upsert(note, embedding)` — idempotent by `note.id`.
 * `get_hash(note_id)` — read the stored `content_hash` for incremental
@@ -70,10 +69,13 @@ scalar metadata values.
   filtering is client-side (set subset check) after overfetching `limit*5`
   candidates.
 * `stats()` — returns `(total, by_type, by_tag)` by scanning all metadata.
-* `indexed_ids()` — id set, used for orphan detection.
+* `sources()` — source path and content hash by ID for coverage and orphan detection.
 
-The constructor accepts an explicit `client` kwarg; tests inject
-`chromadb.EphemeralClient()` here.
+Before starting Chroma, verify the local identity marker or initialise an empty
+directory. Then check the identity in the collection itself. Numeric
+`updated_day` stores the ordinal date of the last update or creation for
+inclusive range queries. The ISO string remains available for inspection. Tests inject a separate
+temporary `chromadb.PersistentClient` per test to avoid shared state.
 
 ### `server.py`
 
@@ -83,15 +85,12 @@ singletons so MCP tool invocations don't re-open Chroma on every call.
 `run_ingest(settings, store, full)` is the reusable pipeline — both the
 `ingest` MCP tool and the `zettelkasten-mcp ingest` CLI call it:
 
-1. For each file from `iter_vault_files`:
-   - `parse_note(path)` → on `InvalidNote`, count `skipped` and record the
-     reason in `errors`.
-   - Compare `note.content_hash` against `store.get_hash(note.id)`. Equal
-     and `not full` → skip.
-   - `embed_text(note.body, settings)` → `store.upsert(note, embedding)`.
-   - Classify as `indexed` (new id) or `updated` (hash changed).
-2. `store.indexed_ids() - seen_ids` → orphan deletion.
-3. Write `last_ingest.json` under `settings.chroma_path`.
+1. Check index ownership and mark the attempt incomplete. Scan in memory to catch duplicate IDs.
+2. Check scope, ID overlap and previously populated roots. Reject empty scans.
+3. Embed and upsert changed notes, or all valid notes on a full run.
+   Collect individual failures in `errors`.
+4. Only after a clean pass, recheck the scope and delete missing IDs.
+   Atomically replace `last_ingest.json` and clear the incomplete marker after success.
 
 MCP tools:
 
@@ -118,7 +117,6 @@ vaults.
 
 ### Tags in a pipe-delimited blob
 
-Chroma metadata must be scalar. A list of strings can't be persisted natively.
 Storing `|tag-a|tag-b|` and doing client-side subset checks keeps
 implementation simple and is fast enough — a Zettelkasten is thousands of
 notes, not millions, so overfetching `limit*5` and filtering in Python is
